@@ -39,6 +39,17 @@ All handled in `GlobalExceptionHandler`, returning `ErrorResponse` JSON:
 | `DuplicateResourceException` | 409         |
 | `AccessDeniedException`      | 403         |
 
+## Business Rules (enforced in `OrderService`)
+- Stock is reduced when an order is placed, not at shipment.
+- Cancelling an order restores stock for all its items; a `COMPLETED` payment becomes `REFUNDED`.
+- Order status is one-way (see `OrderStatus.canTransitionTo`):
+  - `PENDING` → `CONFIRMED` | `CANCELLED`
+  - `CONFIRMED` → `PROCESSING` | `CANCELLED`
+  - `PROCESSING` → `SHIPPED` | `CANCELLED`
+  - `SHIPPED` → `DELIVERED`
+  - `DELIVERED`, `CANCELLED`, `REFUNDED` are final.
+- Invalid transitions and insufficient stock throw `BusinessRuleException` (422).
+
 ## Database
 - MySQL, database `ecommerce_db`.
 - `ddl-auto=validate` — tables come from `schema.sql`, not Hibernate.
