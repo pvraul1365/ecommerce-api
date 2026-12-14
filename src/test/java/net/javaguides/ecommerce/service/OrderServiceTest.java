@@ -12,6 +12,7 @@ import net.javaguides.ecommerce.entity.PaymentMethod;
 import net.javaguides.ecommerce.entity.PaymentStatus;
 import net.javaguides.ecommerce.entity.Product;
 import net.javaguides.ecommerce.exception.BusinessRuleException;
+import net.javaguides.ecommerce.exception.ResourceNotFoundException;
 import net.javaguides.ecommerce.repository.CustomerRepository;
 import net.javaguides.ecommerce.repository.OrderRepository;
 import net.javaguides.ecommerce.repository.ProductRepository;
@@ -27,8 +28,12 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -79,6 +84,64 @@ class OrderServiceTest {
         assertThatThrownBy(() -> orderService.placeOrder(orderRequest(10L, 3)))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("Insufficient stock");
+    }
+
+    @Test
+    void should_throwResourceNotFoundException_when_customerDoesNotExist() {
+        // Arrange
+        when(customerRepository.findById(CUSTOMER_ID)).thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThatThrownBy(() -> orderService.placeOrder(orderRequest(10L, 1)))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Customer not found with id: 5");
+        verifyNoInteractions(productRepository, orderRepository);
+    }
+
+    @Test
+    void should_leaveStockUnchangedAndNotSave_when_stockIsInsufficient() {
+        // Arrange
+        Product mouse = product(10L, "24.99", 2);
+        when(customerRepository.findById(CUSTOMER_ID)).thenReturn(Optional.of(customer()));
+        when(productRepository.findAllByIdForUpdate(anyCollection())).thenReturn(List.of(mouse));
+
+        // Act
+        Throwable thrown = catchThrowable(() -> orderService.placeOrder(orderRequest(10L, 3)));
+
+        // Assert
+        assertThat(thrown).isInstanceOf(BusinessRuleException.class);
+        assertThat(mouse.getStockQuantity()).isEqualTo(2);
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void should_throwBusinessRuleException_when_cancellingDeliveredOrder() {
+        // Arrange
+        Order order = orderWith(OrderStatus.DELIVERED);
+        when(orderRepository.findByIdForUpdate(ORDER_ID)).thenReturn(Optional.of(order));
+
+        // Act & Assert
+        assertThatThrownBy(() -> orderService.cancelOrder(ORDER_ID))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Cannot change order ORD-TEST0001 from DELIVERED to CANCELLED");
+        verifyNoInteractions(productRepository);
+    }
+
+    @Test
+    void should_throwBusinessRuleException_when_cancellingAlreadyCancelledOrder() {
+        // Arrange
+        Product mouse = product(10L, "24.99", 150);
+        Order order = orderWith(OrderStatus.CANCELLED, item(mouse, 3));
+        when(orderRepository.findByIdForUpdate(ORDER_ID)).thenReturn(Optional.of(order));
+
+        // Act
+        Throwable thrown = catchThrowable(() -> orderService.cancelOrder(ORDER_ID));
+
+        // Assert
+        assertThat(thrown)
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Cannot change order ORD-TEST0001 from CANCELLED to CANCELLED");
+        assertThat(mouse.getStockQuantity()).isEqualTo(150);
     }
 
     @Test
